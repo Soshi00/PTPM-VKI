@@ -1,7 +1,7 @@
 import logging
 import sys
 import os
-from triangle_logic import get_triangle_info
+from src.triangle_logic import get_triangle_info
 
 # Создаем папку Logs, если её нет
 if not os.path.exists("logs"):
