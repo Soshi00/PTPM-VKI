@@ -1,84 +1,78 @@
-import unittest
-import sys
-import os
 import sqlite3
-
-# Добавляем корень проекта в sys.path, чтобы unittest видел пакет src.
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+import unittest
 from src.database import DatabaseRepository
 
 
 class TestDatabase(unittest.TestCase):
     def setUp(self):
-        # Перед каждым тестом создаем новую БД в памяти.
-        # Так тесты независимы друг от друга.
-        self.db = DatabaseRepository(':memory:')
+        # Перед каждым тестом — новая БД в оперативной памяти.
+        self.db = DatabaseRepository(":memory:")
 
-    # --- Тесты для add ---
+    def tearDown(self):
+        # После теста закрываем соединение.
+        self.db.close()
 
+    # --- add ---
     def test_add_success(self):
         # Успешное добавление.
-        self.assertTrue(self.db.add(1, "Alice", "Hello"))
+        self.assertTrue(self.db.add(1, "Book A", "£10"))
         self.assertIsNotNone(self.db.get_by_id(1))
 
-    def test_add_duplicate_id_raises(self):
-        # Дубликат id должен вызвать IntegrityError (PRIMARY KEY).
-        self.db.add(1, "Alice", "Hello")
+    def test_add_duplicate_id(self):
+        # Повторный ID должен вызвать IntegrityError.
+        self.db.add(1, "Book A", "£10")
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.add(1, "Bob", "Hi")
+            self.db.add(1, "Book B", "£20")
 
     def test_add_long_name(self):
-        # Имя длиннее 256 символов не должно добавляться.
-        self.assertFalse(self.db.add(1, "A" * 257, "Hello"))
+        # Имя длиннее 256 символов — ошибка ValueError.
+        with self.assertRaises(ValueError):
+            self.db.add(1, "A" * 257, "£10")
 
-    def test_add_long_message(self):
-        # Сообщение длиннее 8096 символов не должно добавляться.
-        self.assertFalse(self.db.add(1, "Alice", "B" * 8097))
+    def test_add_wrong_type(self):
+        # Неверный тип ID — TypeError.
+        with self.assertRaises(TypeError):
+            self.db.add("1", "Book", "£10")
 
-    # --- Тесты для get_by_id ---
-
+    # --- get_by_id ---
     def test_get_by_id_exists(self):
-        self.db.add(1, "Alice", "Hello")
-        self.assertEqual(self.db.get_by_id(1)["name"], "Alice")
+        self.db.add(1, "Book A", "£10")
+        self.assertEqual(self.db.get_by_id(1)["name"], "Book A")
 
     def test_get_by_id_not_exists(self):
-        # Если записи нет — возвращается None.
+        # Если записи нет — None.
         self.assertIsNone(self.db.get_by_id(999))
 
-    # --- Тесты для get_by_name ---
-
+    # --- get_by_name ---
     def test_get_by_name_exists(self):
-        self.db.add(1, "Alice", "Hello")
-        self.db.add(2, "Alice", "World")
-        # У Alice две записи.
-        self.assertEqual(len(self.db.get_by_name("Alice")), 2)
+        self.db.add(1, "Book A", "£10")
+        self.db.add(2, "Book A", "£20")
+        self.assertEqual(len(self.db.get_by_name("Book A")), 2)
 
     def test_get_by_name_not_exists(self):
-        # Если пользователя нет — пустой список.
-        self.assertEqual(self.db.get_by_name("NoOne"), [])
+        # Неизвестное имя — пустой список.
+        self.assertEqual(self.db.get_by_name("NoBook"), [])
 
-    # --- Тесты для update ---
-
+    # --- update ---
     def test_update_success(self):
-        self.db.add(1, "Alice", "Hello")
-        self.assertTrue(self.db.update(1, "New message"))
-        self.assertEqual(self.db.get_by_id(1)["message"], "New message")
+        self.db.add(1, "Book A", "£10")
+        self.assertTrue(self.db.update(1, "£15"))
+        self.assertEqual(self.db.get_by_id(1)["message"], "£15")
 
     def test_update_not_exists(self):
-        # Обновление несуществующей записи возвращает False.
-        self.assertFalse(self.db.update(999, "New message"))
+        # Обновление несуществующей записи — False.
+        self.assertFalse(self.db.update(999, "£15"))
 
-    # --- Тесты для delete ---
-
+    # --- delete ---
     def test_delete_success(self):
-        self.db.add(1, "Alice", "Hello")
+        self.db.add(1, "Book A", "£10")
         self.assertTrue(self.db.delete(1))
         self.assertIsNone(self.db.get_by_id(1))
 
     def test_delete_not_exists(self):
-        # Удаление несуществующей записи возвращает False.
+        # Удаление несуществующей записи — False.
         self.assertFalse(self.db.delete(999))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

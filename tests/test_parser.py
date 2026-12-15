@@ -1,48 +1,41 @@
 import unittest
-import sys
-import os
-
-# Добавляем корень проекта в sys.path, чтобы unittest видел пакет src.
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from src.parser import ForumParser
+from pathlib import Path
 from src.database import DatabaseRepository
+from src.parser import BooksParser
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestParser(unittest.TestCase):
     def setUp(self):
-        # Создаем парсер и читаем HTML-фикстуру.
-        # Фикстура — это заранее сохраненный HTML, чтобы тесты
-        # не зависели от интернета.
-        self.parser = ForumParser()
-        fixture_path = os.path.join(os.path.dirname(__file__), 'fixture.html')
-        with open(fixture_path, 'r', encoding='utf-8') as f:
-            self.html_content = f.read()
+        # Парсер и HTML-фикстура (офлайн, без сети).
+        self.parser = BooksParser()
+        self.html = (ROOT / "tests" / "fixtures" / "books.html").read_text(encoding="utf-8")
 
-    def test_parse_page_from_html(self):
-        # Проверяем, что парсер извлек 2 поста и правильно взял данные.
-        posts = self.parser.parse_page(html_content=self.html_content)
-        self.assertEqual(len(posts), 2)
-        self.assertEqual(posts[0]["id"], 101)
-        self.assertEqual(posts[0]["name"], "Ivan")
-
-        # Проверяем, что HTML-разметка внутри сообщения сохранена.
-        self.assertIn("<b>мир</b>", posts[0]["message"])
-
-    def test_parse_page_second_post(self):
-        # Проверяем второй пост.
-        posts = self.parser.parse_page(html_content=self.html_content)
-        self.assertEqual(posts[1]["id"], 102)
-        self.assertEqual(posts[1]["name"], "Petr")
+    def test_parse_html(self):
+        # Из фикстуры должно извлечься 2 книги.
+        books = self.parser.parse_html(self.html)
+        self.assertEqual(len(books), 2)
+        self.assertEqual(books[0]["name"], "Book One")
+        self.assertEqual(books[0]["message"], "£10.00")
+        self.assertEqual(books[1]["name"], "Book Two")
 
     def test_save_to_db(self):
-        # Проверяем, что распарсенные данные сохраняются в БД.
-        posts = self.parser.parse_page(html_content=self.html_content)
-        db = DatabaseRepository(':memory:')
-        saved = self.parser.save_to_db(posts, db)
-        self.assertEqual(saved, 2)
-        self.assertIsNotNone(db.get_by_id(101))
-        self.assertIsNotNone(db.get_by_id(102))
+        # Парсим и сохраняем в :memory: БД.
+        books = self.parser.parse_html(self.html)
+        db = DatabaseRepository(":memory:")
+        try:
+            saved = self.parser.save_to_db(books, db)
+            self.assertEqual(saved, 2)
+            # Повторное сохранение не добавляет дубликаты.
+            self.assertEqual(self.parser.save_to_db(books, db), 0)
+        finally:
+            db.close()
+
+    def test_parse_empty_html(self):
+        # Пустая страница — пустой список.
+        self.assertEqual(self.parser.parse_html("<html><body></body></html>"), [])
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

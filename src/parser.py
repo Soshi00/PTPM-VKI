@@ -1,81 +1,64 @@
+import zlib
 import requests
 from bs4 import BeautifulSoup
 
-class ForumParser:
+
+class BooksParser:
     """
-    Парсер HTML-страницы форума.
-    Умеет работать по URL или по готовому HTML-тексту (для тестов).
+    Парсер книжного каталога books.toscrape.com.
+    Извлекает название, цену и ссылку, преобразует в словари
+    и сохраняет в БД через DatabaseRepository.
     """
 
     def __init__(self, headers=None):
-        # Заголовки нужны, чтобы сайт не блокировал запрос.
-        # User-Agent имитирует обычный браузер.
+        # Заголовок User-Agent, чтобы сайт не блокировал запрос.
         self.headers = headers or {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/120.0.0.0 Safari/537.36"
-            )
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 (KHTML, like Gecko) "
+                          "Chrome/120.0.0.0 Safari/537.36"
         }
 
-    def parse_page(self, url: str = None, html_content: str = None):
-        # Два режима работы:
-        # 1) по url — скачиваем страницу через requests;
-        # 2) по html_content — берем готовый HTML (используется в тестах).
-        if url:
-            response = requests.get(url, headers=self.headers)
-            response.raise_for_status()  # ошибка, если HTTP-статус не 200
-            html = response.text
-        elif html_content:
-            html = html_content
-        else:
-            raise ValueError("Передай url или html_content")
+    def parse_page(self, url: str = "https://books.toscrape.com/"):
+        # Скачиваем страницу по URL.
+        response = requests.get(url, headers=self.headers, timeout=10)
+        # Если статус 4xx/5xx — будет ошибка.
+        response.raise_for_status()
+        # Разбираем HTML через parse_html.
+        return self.parse_html(response.text)
 
-        # Разбираем HTML с помощью BeautifulSoup и парсера lxml.
+    def parse_html(self, html: str):
+        # BeautifulSoup + lxml строят дерево DOM.
         soup = BeautifulSoup(html, "lxml")
-        posts = []
+        books = []
 
-        # Ищем все блоки с классом post.
-        for post in soup.find_all("div", class_="post"):
-            try:
-                # ID поста лежит в атрибуте data-id.
-                post_id = int(post.get("data-id"))
-
-                # Имя автора — внутри span с классом username.
-                name_tag = post.find("span", class_="username")
-
-                # Текст сообщения — внутри div с классом message.
-                message_tag = post.find("div", class_="message")
-
-                # Если чего-то не нашли — пропускаем битый пост.
-                if not name_tag or not message_tag:
-                    continue
-
-                name = name_tag.text.strip()
-
-                # decode_contents() сохраняет внутреннюю HTML-разметку,
-                # а не просто текст. Это важно по заданию.
-                message = message_tag.decode_contents()
-
-                posts.append({
-                    "id": post_id,
-                    "name": name,
-                    "message": message
-                })
-            except (AttributeError, ValueError, TypeError):
-                # Если пост битый (нет data-id или он не число) — пропускаем.
+        # Ищем все карточки товаров.
+        for card in soup.select("article.product_pod"):
+            # Ссылка/название книги.
+            title_tag = card.select_one("h3 a[title]")
+            # Цена.
+            price_tag = card.select_one("p.price_color")
+            # Если карточка неполная — пропускаем.
+            if not title_tag or not price_tag:
                 continue
 
-        return posts
+            title = title_tag["title"].strip()
+            price = price_tag.get_text(strip=True)
 
-    def save_to_db(self, parsed_data, repository):
-        # Сохраняем каждый распарсенный пост через репозиторий.
-        saved = 0
-        for item in parsed_data:
-            try:
-                if repository.add(item["id"], item["name"], item["message"]):
-                    saved += 1
-            except Exception:
-                # Например, дубликат id — просто пропускаем.
-                continue
-        return saved
+            # Стабильный числовой ID из названия (crc32 одинаков при каждом запуске).
+            book_id = zlib.crc32(title.encode("utf-8")) % 10**9
+
+            books.append({
+                "id": book_id,
+                "name": title,      # для таблицы comments
+                "message": price,   # цена вместо message
+            })
+        return books
+
+    def save_to_db(self, books, repository):
+        # Сохраняем только новые записи (проверяем по ID).
+        added = 0
+        for book in books:
+            if repository.get_by_id(book["id"]) is None:
+                repository.add(book["id"], book["name"], book["message"])
+                added += 1
+        return added

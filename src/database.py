@@ -1,97 +1,105 @@
 import sqlite3
 
+
 class DatabaseRepository:
     """
     Репозиторий для работы с SQLite.
-    Принимает путь к файлу БД или ':memory:' для тестов.
+    Хранит сообщения/книги в таблице comments.
     """
 
-    def __init__(self, db_path=':memory:'):
-        # Подключаемся к БД. ':memory:' — база живет в оперативной памяти,
-        # удобно для тестов: быстро и не остается файлов на диске.
-        self.conn = sqlite3.connect(db_path)
-        self.cursor = self.conn.cursor()
+    def __init__(self, db_path: str):
+        # Подключаемся к БД (файл или ':memory:').
+        self.connection = sqlite3.connect(db_path)
+        # Позволяет обращаться к столбцам по имени: row["name"].
+        self.connection.row_factory = sqlite3.Row
 
-        # Создаем таблицу comments, если ее еще нет.
+        # Создаём таблицу, если её нет.
         # id — первичный ключ (уникальный).
-        # name — строка не длиннее 256 символов.
-        # message — строка не длиннее 8096 символов (может содержать HTML).
-        self.cursor.execute('''
+        # name — строка до 256 символов.
+        # message — строка до 8096 символов.
+        self.connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS comments (
                 id INTEGER PRIMARY KEY,
                 name TEXT NOT NULL CHECK(length(name) <= 256),
                 message TEXT NOT NULL CHECK(length(message) <= 8096)
             )
-        ''')
-        self.conn.commit()
-
-    def get_by_id(self, comment_id: int):
-        # Ищем одну запись по id.
-        self.cursor.execute(
-            "SELECT id, name, message FROM comments WHERE id = ?",
-            (comment_id,)
+            """
         )
-        row = self.cursor.fetchone()
+        self.connection.commit()
 
-        # Если запись найдена — возвращаем словарь.
-        # Если нет — None.
-        if row:
-            return {"id": row[0], "name": row[1], "message": row[2]}
-        return None
+    @staticmethod
+    def _check_id(comment_id):
+        # Проверка: ID должен быть именно int (True/False не пройдут).
+        if type(comment_id) is not int:
+            raise TypeError("ID должен быть целым числом.")
 
-    def get_by_name(self, username: str):
-        # Ищем все записи конкретного пользователя.
-        self.cursor.execute(
-            "SELECT id, name, message FROM comments WHERE name = ?",
-            (username,)
-        )
-        rows = self.cursor.fetchall()
+    @staticmethod
+    def _check_text(value, limit, field):
+        # Проверка: значение должно быть строкой.
+        if not isinstance(value, str):
+            raise TypeError(f"{field}: ожидается строка.")
+        # Проверка длины строки.
+        if len(value) > limit:
+            raise ValueError(f"{field}: максимум {limit} символов.")
 
-        # Превращаем список кортежей в список словарей.
-        return [{"id": r[0], "name": r[1], "message": r[2]} for r in rows]
+    def add(self, comment_id: int, name: str, message: str) -> bool:
+        # Валидация перед вставкой.
+        self._check_id(comment_id)
+        self._check_text(name, 256, "Название")
+        self._check_text(message, 8096, "Цена/сообщение")
 
-    def add(self, comment_id: int, username: str, message: str):
-        # Проверяем типы: id должен быть int, name и message — str.
-        if not isinstance(comment_id, int):
-            return False
-        if not isinstance(username, str) or not isinstance(message, str):
-            return False
-
-        # Проверяем ограничения длины на стороне Python.
-        if len(username) > 256 or len(message) > 8096:
-            return False
-
-        # Вставляем запись. Если id уже есть — SQLite выбросит IntegrityError.
-        # В тестах это проверяется через assertRaises.
-        self.cursor.execute(
-            "INSERT INTO comments (id, name, message) VALUES (?, ?, ?)",
-            (comment_id, username, message)
-        )
-        self.conn.commit()
+        # with connection = транзакция: либо всё применится, либо откатится.
+        with self.connection:
+            self.connection.execute(
+                "INSERT INTO comments (id, name, message) VALUES (?, ?, ?)",
+                (comment_id, name, message)
+            )
         return True
 
-    def update(self, comment_id: int, new_message: str):
-        # Проверяем тип и длину нового сообщения.
-        if not isinstance(new_message, str) or len(new_message) > 8096:
-            return False
-
-        # Обновляем message у записи с заданным id.
-        self.cursor.execute(
-            "UPDATE comments SET message = ? WHERE id = ?",
-            (new_message, comment_id)
-        )
-        self.conn.commit()
-
-        # rowcount > 0 — значит, запись была найдена и обновлена.
-        return self.cursor.rowcount > 0
-
-    def delete(self, comment_id: int):
-        # Удаляем запись по id.
-        self.cursor.execute(
-            "DELETE FROM comments WHERE id = ?",
+    def get_by_id(self, comment_id: int):
+        # Получаем одну запись по ID.
+        self._check_id(comment_id)
+        row = self.connection.execute(
+            "SELECT id, name, message FROM comments WHERE id = ?",
             (comment_id,)
-        )
-        self.conn.commit()
+        ).fetchone()
+        # Если запись есть — возвращаем словарь, иначе None.
+        return dict(row) if row else None
 
-        # rowcount > 0 — запись существовала и была удалена.
-        return self.cursor.rowcount > 0
+    def get_by_name(self, username: str):
+        # Получаем все записи с заданным name.
+        self._check_text(username, 256, "Название")
+        rows = self.connection.execute(
+            "SELECT id, name, message FROM comments WHERE name = ? ORDER BY id",
+            (username,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update(self, comment_id: int, new_message: str) -> bool:
+        # Меняем message у записи с указанным ID.
+        self._check_id(comment_id)
+        self._check_text(new_message, 8096, "Цена/сообщение")
+
+        with self.connection:
+            cursor = self.connection.execute(
+                "UPDATE comments SET message = ? WHERE id = ?",
+                (new_message, comment_id)
+            )
+        # rowcount > 0 означает, что запись была найдена и обновлена.
+        return cursor.rowcount > 0
+
+    def delete(self, comment_id: int) -> bool:
+        # Удаляем запись по ID.
+        self._check_id(comment_id)
+        with self.connection:
+            cursor = self.connection.execute(
+                "DELETE FROM comments WHERE id = ?",
+                (comment_id,)
+            )
+        # True, если запись существовала и была удалена.
+        return cursor.rowcount > 0
+
+    def close(self):
+        # Закрываем соединение с БД.
+        self.connection.close()
